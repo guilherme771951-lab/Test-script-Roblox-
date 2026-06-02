@@ -1,0 +1,523 @@
+--[[
+  SCRIPT: Marretão ESP + GUI (Flee the Facility)
+  Autor: Ghzin 062
+  Executor: Delta (compatível com Drawing)
+  Como usar: local script = loadstring(game:HttpGet("URL_DO_SEU_RAW_GITHUB"))()
+]]
+
+-- Configurações iniciais
+local settings = {
+    espEnabled = true,
+    normalLineColor = Color3.fromRGB(255, 255, 255), -- branco
+    beastLineColor = Color3.fromRGB(255, 0, 0),      -- vermelho
+    lineThickness = 2,
+    updateRate = 0.005, -- 5 milissegundos
+    topMargin = 80      -- distância do topo (limite da tela)
+}
+
+-- Função para detectar o Beast (quem está com a marreta)
+local function isBeast(player)
+    local character = player.Character
+    if not character then return false end
+    -- Verifica se o jogador tem uma ferramenta com "hammer" ou "marreta" no nome
+    for _, tool in ipairs(character:GetChildren()) do
+        if tool:IsA("Tool") and (tool.Name:lower():find("hammer") or tool.Name:lower():find("marreta")) then
+            return true
+        end
+    end
+    -- Fallback: verifica o time (se existir)
+    if player.Team then
+        return player.Team.Name:lower():find("beast") or player.Team.Name:lower():find("monstro")
+    end
+    return false
+end
+
+-- Biblioteca de desenho (Drawing)
+local Drawing = Drawing or debug.getregistry().Drawing -- compatibilidade
+local lines = {} -- tabela: player -> {line, beastFlag}
+
+-- Cria uma linha para um jogador
+local function createLineForPlayer(player)
+    if lines[player] then return end
+    local line = Drawing.new("Line")
+    line.Visible = false
+    line.Thickness = settings.lineThickness
+    line.Color = settings.normalLineColor
+    line.Transparency = 0.5
+    lines[player] = {line = line, isBeast = false}
+end
+
+-- Remove linha de um jogador
+local function removeLineForPlayer(player)
+    local data = lines[player]
+    if data then
+        data.line:Remove()
+        lines[player] = nil
+    end
+end
+
+-- Atualiza a posição de todas as linhas
+local function updateESPLines()
+    local camera = workspace.CurrentCamera
+    local screenSize = camera.ViewportSize
+    local startPoint = Vector2.new(screenSize.X / 2, settings.topMargin)
+    
+    for player, data in pairs(lines) do
+        local line = data.line
+        if not line then continue end
+        
+        -- Verifica se o jogador ainda existe e está no jogo
+        if not player or not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then
+            line.Visible = false
+            continue
+        end
+        
+        local rootPart = player.Character.HumanoidRootPart
+        local screenPos, onScreen = camera:WorldToViewportPoint(rootPart.Position)
+        
+        if onScreen and settings.espEnabled then
+            local endPoint = Vector2.new(screenPos.X, screenPos.Y)
+            line.From = startPoint
+            line.To = endPoint
+            line.Visible = true
+            
+            -- Atualiza cor baseado se é Beast ou não
+            local currentBeast = isBeast(player)
+            if currentBeast then
+                line.Color = settings.beastLineColor
+            else
+                line.Color = settings.normalLineColor
+            end
+        else
+            line.Visible = false
+        end
+    end
+end
+
+-- Monitora jogadores entrando/saindo
+local function setupPlayerTracker()
+    -- Adiciona linhas para jogadores já existentes
+    for _, player in ipairs(game.Players:GetPlayers()) do
+        if player ~= game.Players.LocalPlayer then
+            createLineForPlayer(player)
+        end
+    end
+    
+    -- Novo jogador entrou
+    game.Players.PlayerAdded:Connect(function(player)
+        if player ~= game.Players.LocalPlayer then
+            createLineForPlayer(player)
+        end
+    end)
+    
+    -- Jogador saiu
+    game.Players.PlayerRemoving:Connect(function(player)
+        removeLineForPlayer(player)
+    end)
+end
+
+-- Loop principal de atualização do ESP
+local function startESPLoop()
+    while true do
+        if settings.espEnabled then
+            updateESPLines()
+        end
+        task.wait(settings.updateRate)
+    end
+end
+
+-- ======================= GUI (Painel bonitão) =======================
+local function createGUI()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "GhzinGUI"
+    screenGui.Parent = game.CoreGui
+    
+    -- Frame principal
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Size = UDim2.new(0, 280, 0, 380)
+    mainFrame.Position = UDim2.new(0.5, -140, 0.5, -190)
+    mainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+    mainFrame.BackgroundTransparency = 0.1
+    mainFrame.BorderSizePixel = 0
+    mainFrame.ClipsDescendants = true
+    mainFrame.Parent = screenGui
+    
+    -- Sombra / efeito de vidro
+    local shadow = Instance.new("UICorner")
+    shadow.CornerRadius = UDim.new(0, 8)
+    shadow.Parent = mainFrame
+    
+    local blur = Instance.new("UIGradient")
+    blur.Rotation = 45
+    blur.Parent = mainFrame
+    
+    -- Barra de título (arrastável)
+    local titleBar = Instance.new("Frame")
+    titleBar.Size = UDim2.new(1, 0, 0, 35)
+    titleBar.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
+    titleBar.BorderSizePixel = 0
+    titleBar.Parent = mainFrame
+    
+    local titleCorner = Instance.new("UICorner")
+    titleCorner.CornerRadius = UDim.new(0, 8)
+    titleCorner.Parent = titleBar
+    
+    -- Título (sempre "Ghzin 062")
+    local titleLabel = Instance.new("TextLabel")
+    titleLabel.Size = UDim2.new(1, -50, 1, 0)
+    titleLabel.Position = UDim2.new(0, 10, 0, 0)
+    titleLabel.BackgroundTransparency = 1
+    titleLabel.Text = "Ghzin 062"
+    titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    titleLabel.TextSize = 18
+    titleLabel.Font = Enum.Font.GothamBold
+    titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+    titleLabel.Parent = titleBar
+    
+    -- Botão minimizar/expandir (- / +)
+    local minmaxButton = Instance.new("TextButton")
+    minmaxButton.Size = UDim2.new(0, 35, 1, 0)
+    minmaxButton.Position = UDim2.new(1, -35, 0, 0)
+    minmaxButton.Text = "-"
+    minmaxButton.TextSize = 24
+    minmaxButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    minmaxButton.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
+    minmaxButton.BorderSizePixel = 0
+    minmaxButton.Font = Enum.Font.GothamBold
+    minmaxButton.Parent = titleBar
+    
+    local titleBarCorner2 = Instance.new("UICorner")
+    titleBarCorner2.CornerRadius = UDim.new(0, 8)
+    titleBarCorner2.Parent = minmaxButton
+    
+    -- Container do conteúdo (expandido)
+    local contentFrame = Instance.new("Frame")
+    contentFrame.Size = UDim2.new(1, 0, 1, -35)
+    contentFrame.Position = UDim2.new(0, 0, 0, 35)
+    contentFrame.BackgroundTransparency = 1
+    contentFrame.Parent = mainFrame
+    
+    -- ScrollView para várias opções
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -20, 1, -20)
+    scroll.Position = UDim2.new(0, 10, 0, 10)
+    scroll.BackgroundTransparency = 1
+    scroll.ScrollBarThickness = 5
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 200)
+    scroll.Parent = contentFrame
+    
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 12)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = scroll
+    
+    -- Opção: ESP Ativado/Desativado
+    local espToggle = createToggleOption(scroll, "🔘 ESP Ativado", settings.espEnabled, function(val)
+        settings.espEnabled = val
+        if not val then
+            for _, data in pairs(lines) do
+                data.line.Visible = false
+            end
+        end
+    end)
+    
+    -- Opção: Cor da linha dos normais (branco, azul, verde)
+    local colorOptions = {"Branco", "Azul", "Verde"}
+    local colorValues = {
+        Branco = Color3.fromRGB(255,255,255),
+        Azul = Color3.fromRGB(100,150,255),
+        Verde = Color3.fromRGB(80,255,80)
+    }
+    local colorDropdown = createDropdownOption(scroll, "🎨 Cor das linhas (normais)", colorOptions, "Branco", function(selected)
+        settings.normalLineColor = colorValues[selected]
+    end)
+    
+    -- Opção: Espessura da linha
+    local thicknessSlider = createSliderOption(scroll, "📏 Espessura da linha", 1, 5, settings.lineThickness, function(val)
+        settings.lineThickness = val
+        for _, data in pairs(lines) do
+            data.line.Thickness = val
+        end
+    end)
+    
+    -- Atualiza o CanvasSize do scroll
+    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+        scroll.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 20)
+    end)
+    
+    -- Estado do painel (minimizado/expandido)
+    local minimized = false
+    local originalSize = mainFrame.Size
+    local originalPos = mainFrame.Position
+    
+    -- Função para arrastar (funciona sempre, mas só quando o mouse está na titleBar)
+    local dragging = false
+    local dragInput, dragStart, startPos
+    
+    titleBar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = mainFrame.Position
+            
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+    
+    titleBar.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local delta = input.Position - dragStart
+            mainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    
+    -- Botão minimizar/expandir
+    minmaxButton.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        if minimized then
+            -- Minimiza: esconde conteúdo e reduz altura
+            contentFrame.Visible = false
+            mainFrame.Size = UDim2.new(originalSize.X.Scale, originalSize.X.Offset, 0, 35)
+            minmaxButton.Text = "+"
+        else
+            contentFrame.Visible = true
+            mainFrame.Size = originalSize
+            minmaxButton.Text = "-"
+        end
+    end)
+    
+    -- Inicialmente visível
+    contentFrame.Visible = true
+end
+
+-- Funções auxiliares para criação de componentes GUI
+function createToggleOption(parent, text, defaultValue, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 35)
+    frame.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    frame.BackgroundTransparency = 0.3
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = frame
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0.7, -10, 1, 0)
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(220, 220, 220)
+    label.TextSize = 14
+    label.Font = Enum.Font.Gotham
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+    
+    local toggle = Instance.new("TextButton")
+    toggle.Size = UDim2.new(0, 50, 0, 25)
+    toggle.Position = UDim2.new(1, -60, 0.5, -12.5)
+    toggle.Text = defaultValue and "ON" or "OFF"
+    toggle.TextColor3 = Color3.fromRGB(255, 255, 255)
+    toggle.BackgroundColor3 = defaultValue and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(150, 0, 0)
+    toggle.BorderSizePixel = 0
+    toggle.Font = Enum.Font.GothamBold
+    toggle.Parent = frame
+    
+    local toggleCorner = Instance.new("UICorner")
+    toggleCorner.CornerRadius = UDim.new(1, 0)
+    toggleCorner.Parent = toggle
+    
+    local toggled = defaultValue
+    toggle.MouseButton1Click:Connect(function()
+        toggled = not toggled
+        toggle.Text = toggled and "ON" or "OFF"
+        toggle.BackgroundColor3 = toggled and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(150, 0, 0)
+        callback(toggled)
+    end)
+    return toggle
+end
+
+function createDropdownOption(parent, labelText, options, defaultOption, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 45)
+    frame.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    frame.BackgroundTransparency = 0.3
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = frame
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -20, 0, 20)
+    label.Position = UDim2.new(0, 10, 0, 5)
+    label.BackgroundTransparency = 1
+    label.Text = labelText
+    label.TextColor3 = Color3.fromRGB(220, 220, 220)
+    label.TextSize = 14
+    label.Font = Enum.Font.Gotham
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+    
+    local dropdown = Instance.new("TextButton")
+    dropdown.Size = UDim2.new(1, -20, 0, 25)
+    dropdown.Position = UDim2.new(0, 10, 0, 20)
+    dropdown.Text = defaultOption
+    dropdown.TextColor3 = Color3.fromRGB(255, 255, 255)
+    dropdown.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
+    dropdown.BorderSizePixel = 0
+    dropdown.Font = Enum.Font.Gotham
+    dropdown.Parent = frame
+    local dropdownCorner = Instance.new("UICorner")
+    dropdownCorner.CornerRadius = UDim.new(0, 4)
+    dropdownCorner.Parent = dropdown
+    
+    -- Menu suspenso simples (clicar e escolher)
+    local menu = Instance.new("Frame")
+    menu.Size = UDim2.new(1, 0, 0, #options * 30)
+    menu.Position = UDim2.new(0, 0, 0, 30)
+    menu.BackgroundColor3 = Color3.fromRGB(30, 30, 40)
+    menu.BackgroundTransparency = 0.1
+    menu.Visible = false
+    menu.Parent = dropdown
+    
+    local menuList = Instance.new("UIListLayout")
+    menuList.Padding = UDim.new(0, 2)
+    menuList.Parent = menu
+    
+    for _, opt in ipairs(options) do
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(1, 0, 0, 25)
+        btn.Text = opt
+        btn.TextColor3 = Color3.fromRGB(200, 200, 200)
+        btn.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
+        btn.BorderSizePixel = 0
+        btn.Font = Enum.Font.Gotham
+        btn.Parent = menu
+        
+        btn.MouseButton1Click:Connect(function()
+            dropdown.Text = opt
+            menu.Visible = false
+            callback(opt)
+        end)
+    end
+    
+    dropdown.MouseButton1Click:Connect(function()
+        menu.Visible = not menu.Visible
+    end)
+    return dropdown
+end
+
+function createSliderOption(parent, text, minVal, maxVal, defaultValue, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 55)
+    frame.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+    frame.BackgroundTransparency = 0.3
+    frame.BorderSizePixel = 0
+    frame.Parent = parent
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = frame
+    
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -20, 0, 20)
+    label.Position = UDim2.new(0, 10, 0, 5)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(220, 220, 220)
+    label.TextSize = 14
+    label.Font = Enum.Font.Gotham
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+    
+    local slider = Instance.new("Frame")
+    slider.Size = UDim2.new(1, -20, 0, 4)
+    slider.Position = UDim2.new(0, 10, 0, 35)
+    slider.BackgroundColor3 = Color3.fromRGB(80, 80, 100)
+    slider.BorderSizePixel = 0
+    slider.Parent = frame
+    
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((defaultValue - minVal)/(maxVal - minVal), 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+    fill.BorderSizePixel = 0
+    fill.Parent = slider
+    
+    local knob = Instance.new("TextButton")
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Position = UDim2.new((defaultValue - minVal)/(maxVal - minVal), -8, 0.5, -8)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.BorderSizePixel = 0
+    knob.Text = ""
+    knob.Parent = slider
+    local knobCorner = Instance.new("UICorner")
+    knobCorner.CornerRadius = UDim.new(1, 0)
+    knobCorner.Parent = knob
+    
+    local valueLabel = Instance.new("TextLabel")
+    valueLabel.Size = UDim2.new(0, 40, 0, 20)
+    valueLabel.Position = UDim2.new(1, -50, 0, 5)
+    valueLabel.BackgroundTransparency = 1
+    valueLabel.Text = tostring(defaultValue)
+    valueLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    valueLabel.TextSize = 12
+    valueLabel.Font = Enum.Font.Gotham
+    valueLabel.Parent = frame
+    
+    local draggingSlide = false
+    knob.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            draggingSlide = true
+        end
+    end)
+    
+    knob.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            draggingSlide = false
+        end
+    end)
+    
+    game:GetService("UserInputService").InputChanged:Connect(function(input)
+        if draggingSlide and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local mousePos = input.Position
+            local sliderAbsPos = slider.AbsolutePosition
+            local sliderWidth = slider.AbsoluteSize.X
+            local percent = (mousePos.X - sliderAbsPos.X) / sliderWidth
+            percent = math.clamp(percent, 0, 1)
+            local val = minVal + percent * (maxVal - minVal)
+            val = math.round(val)
+            fill.Size = UDim2.new(percent, 0, 1, 0)
+            knob.Position = UDim2.new(percent, -8, 0.5, -8)
+            valueLabel.Text = tostring(val)
+            callback(val)
+        end
+    end)
+    return slider
+end
+
+-- ======================= INICIALIZAÇÃO =======================
+local function main()
+    -- Espera o jogador carregar e a câmera existir
+    repeat task.wait() until game.Players.LocalPlayer and game:GetService("Workspace").CurrentCamera
+    -- Cria a GUI
+    createGUI()
+    -- Configura o rastreamento de jogadores
+    setupPlayerTracker()
+    -- Inicia o loop do ESP
+    coroutine.wrap(startESPLoop)()
+    -- Mensagem de sucesso no console
+    print("✅ Script Ghzin 062 carregado com sucesso! Aproveite o Marretão.")
+end
+
+-- Executa com pcall para capturar qualquer erro e não travar
+local success, err = pcall(main)
+if not success then
+    warn("Erro ao iniciar o script: " .. tostring(err))
+end
